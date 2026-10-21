@@ -1178,10 +1178,12 @@ static void SV_Physics_Pusher( edict_t *ent )
 			ent->v.angles[i] = fmod( ent->v.angles[i], 3600.0f );
 	}
 
-	// a think scheduled at or before the pusher's own clock (nextthink == ltime, e.g. both rounded to the same
-	// value when a save rebased them) would otherwise never run: movetime stays 0, so ltime never passes it
+	// a think scheduled at the pusher's own clock (nextthink == ltime, e.g. both rounded to the same value when a
+	// save rebased them) would otherwise never run: movetime stays 0, so ltime never passes it. Only that case:
+	// a parked func_train keeps an expired nextthink well below ltime, which stock never runs either (of7a0's
+	// scenery mountains slid back through the Osprey after a load when every past think ran)
 	if(( thinktime > oldtime && (( ent->v.flags & FL_ALWAYSTHINK ) || thinktime <= ent->v.ltime )) ||
-		( thinktime > 0.0f && thinktime <= oldtime ))
+		( thinktime > 0.0f && thinktime <= oldtime && oldtime - thinktime < 0.001f ))
 	{
 		ent->v.nextthink = 0.0f;
 		svgame.globals->time = sv.time;
