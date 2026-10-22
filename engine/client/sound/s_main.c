@@ -56,6 +56,7 @@ static CVAR_DEFINE_AUTO( vr_sound_pan, "0.5", FCVAR_ARCHIVE|FCVAR_FILTERABLE,
 	"VR: stereo panning strength (1 = stock: a sound at the side is 2x in that ear and silent in the other)" );
 CVAR_DEFINE_AUTO( snd_mute_losefocus, "1", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "silence the audio when game window loses focus" );
 static CVAR_DEFINE_AUTO( snd_effects_scale, "0.75", FCVAR_ARCHIVE, "volume of everything except speech (CHAN_VOICE, sentences), so voices stand out; 1 = stock" );
+CVAR_DEFINE_AUTO( s_logsounds, "0", 0, "print every started/restored sound and the sound list stored in saves (debugging)" );
 
 /* Speech already plays at the 255 cap, so it cannot be made louder; scale the rest down instead. */
 static float S_EffectsScale( int chan, const sfx_t *sfx )
@@ -63,6 +64,27 @@ static float S_EffectsScale( int chan, const sfx_t *sfx )
 	if( chan == CHAN_VOICE || ( sfx && ( sfx->name[0] == '!' || sfx->name[0] == '#' )))
 		return 1.0f;
 	return bound( 0.0f, snd_effects_scale.value, 1.0f );
+}
+
+/* s_logsounds: one console line per sound event, with the distance from the listener */
+static void S_LogSound( const char *what, const sfx_t *sfx, const vec3_t pos, int ent, int chan, int flags, float fvol )
+{
+	if( !s_logsounds.value || !sfx )
+		return;
+	if( FBitSet( flags, SND_CHANGE_VOL|SND_CHANGE_PITCH ) && !FBitSet( flags, SND_STOP ))
+		return; // ambient/looping volume updates arrive every frame
+	Con_Printf( "sound: %s t=%.2f %s ent %d chan %d flags 0x%x vol %.2f dist %.0f\n", what, host.realtime, sfx->name,
+		ent, chan, flags, fvol, pos ? VectorDistance( pos, snd.origin ) : 0.0f );
+}
+
+void S_LogSoundList( const char *what, const soundlist_t *list, int count )
+{
+	if( !s_logsounds.value )
+		return;
+	for( int i = 0; i < count; i++ )
+		Con_Printf( "sound: %s %s ent %d chan %d vol %.2f attn %.2f loop %d pos %.0f end %.0f dist %.0f\n", what,
+			list[i].name, list[i].entnum, list[i].channel, list[i].volume, list[i].attenuation, list[i].looping,
+			list[i].samplePos, list[i].forcedEnd, VectorDistance( list[i].origin, snd.origin ));
 }
 CVAR_DEFINE_AUTO( s_test, "0", 0, "engine developer cvar for quick testing new features" );
 CVAR_DEFINE_AUTO( s_samplecount, "0", FCVAR_ARCHIVE|FCVAR_FILTERABLE, "sample count (0 for default value)" );
@@ -647,6 +669,7 @@ void S_StartSound( const vec3_t pos, int ent, int chan, sound_t handle, float fv
 	if( !snd.initialized ) return;
 	sfx = S_GetSfxByHandle( handle );
 	if( !sfx ) return;
+	S_LogSound( "start", sfx, pos, ent, chan, flags, fvol );
 
 	vol = bound( 0, fvol * S_EffectsScale( chan, sfx ) * 255, 255 );
 	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
@@ -770,8 +793,9 @@ void S_RestoreSound( const vec3_t pos, int ent, int chan, sound_t handle, float 
 	if( !snd.initialized ) return;
 	sfx = S_GetSfxByHandle( handle );
 	if( !sfx ) return;
+	S_LogSound( "restore", sfx, pos, ent, chan, flags, fvol );
 
-	vol = bound( 0, fvol * S_EffectsScale( chan, sfx ) * 255, 255 );
+	vol = bound( 0, fvol * 255, 255 ); // saved from master_vol, snd_effects_scale already applied
 	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
 
 	// pick a channel to play on
@@ -907,6 +931,7 @@ void S_AmbientSound( const vec3_t pos, int ent, sound_t handle, float fvol, floa
 	if( !snd.initialized ) return;
 	sfx = S_GetSfxByHandle( handle );
 	if( !sfx ) return;
+	S_LogSound( "ambient", sfx, pos, ent, CHAN_STATIC, flags, fvol );
 
 	vol = bound( 0, fvol * S_EffectsScale( CHAN_STATIC, sfx ) * 255, 255 );
 	if( pitch <= 1 ) pitch = PITCH_NORM; // Invasion issues
@@ -2000,6 +2025,7 @@ qboolean S_Init( void )
 	Cvar_RegisterVariable( &s_musicvolume );
 	Cvar_RegisterVariable( &s_mixahead );
 	Cvar_RegisterVariable( &s_show );
+	Cvar_RegisterVariable( &s_logsounds );
 	Cvar_RegisterVariable( &vr_sound_pan );
 	Cvar_RegisterVariable( &s_lerping );
 	Cvar_RegisterVariable( &s_ambient_level );

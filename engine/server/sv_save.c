@@ -1201,6 +1201,7 @@ static qboolean SaveClientState( SAVERESTOREDATA *pSaveData, const char *level, 
 		if( !changelevel ) // sounds won't going across transition
 		{
 			header.soundCount = S_GetCurrentDynamicSounds( soundInfo, MAX_CHANNELS );
+			S_LogSoundList( "saved", soundInfo, header.soundCount );
 
 			// music not reqiured to save position: it's just continue playing on a next level
 			S_StreamGetCurrentState(
@@ -1364,6 +1365,10 @@ static void LoadClientState( SAVERESTOREDATA *pSaveData, const char *level, qboo
 		svgame.dllFuncs.pfnSaveReadFields( pSaveData, "SOUNDLIST", &soundEntry, gSoundEntry, ARRAYSIZE( gSoundEntry ));
 		if( adjacent ) continue; // sounds don't going across the levels
 
+#if !XASH_DEDICATED
+		if( !Host_IsDedicated( ))
+			S_LogSoundList( "loaded", &soundEntry, 1 );
+#endif
 		RestoreSound( pSaveData, &soundEntry );
 	}
 
