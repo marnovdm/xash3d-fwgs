@@ -1,4 +1,4 @@
-# VR usercmd sidecar v1
+# VR usercmd sidecar (v2, v1 still accepted)
 
 `NET_EXT_VR_USERCMD` is negotiated through the existing current-protocol
 connect `ext` bitmask. A client writes sidecars only after the server echoes
@@ -12,12 +12,31 @@ command order define the sample order. It avoids adding a `clc_*` command,
 changing `usercmd_t`, or using a separate reliable stream (which cannot replay
 the pose that belongs to a recovered command).
 
-Version 1 writes an envelope byte pair (`version`, `bytes-per-sample`) followed
-by one fixed 35-byte record for each command, oldest through newest. A record
-contains flags, two controller ladder angles, and the 15-value weapon/offhand
-pose. Positions and velocity are relative to the player eye at 1/8 unit
-precision; angles use 1/128 degree precision. Unknown versions are skipped by
-the advertised record size. Truncated records drop the client before movement.
+The client writes an envelope byte pair (`version`, `bytes-per-sample`)
+followed by one fixed record for each command, oldest through newest. A record
+contains flags, two controller ladder angles, and the weapon/offhand pose.
+Positions and velocity are relative to the player eye at 1/8 unit precision;
+angles use 1/128 degree precision. Unknown versions are skipped by the
+advertised record size. Truncated records drop the client before movement.
+
+- **Version 1**: 35-byte records, flags `LADDER_VALID` and `POSE_VALID`, 15-value
+  pose (weapon position/angles/velocity, off-hand position/angles).
+- **Version 2**: 41-byte records, adds the off-hand velocity (3 values) and the
+  game-owned flags `CLIMB_WEAPON`, `CLIMB_OFFHAND` (a hand holds a ladder) and
+  `NO_LADDER_HOLD` (no stock ladder hold this move), which the client DLL sets
+  and the engine passes through.
+
+The engine keeps every sample as the current version internally. The server
+reads version 1 and version 2 records (version 1 as a version 2 sample without
+off-hand velocity or game flags), and a client DLL may return a version 1 or
+version 2 pose from `BuildUsercmdSidecar`.
+
+Game DLLs receive records of their own version. A DLL that wants version 2
+exports `uint32_t VR_UsercmdSidecarVersion( void )` returning 2; without that
+export it gets version 1 records (the fields and flags version 1 does not know
+are cleared), so DLLs built against version 1 keep working unchanged. A DLL
+that asks for a version newer than the engine knows disables the extension
+(server) or its PM callbacks (client).
 
 The engine keeps a sample next to each client command-ring entry and retains
 the last accepted sample for dropped-command replay. PM receives it only via

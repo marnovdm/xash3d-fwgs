@@ -95,10 +95,12 @@ qboolean CL_VRGameBuildUsercmdSidecar( const usercmd_t *cmd, vr_usercmd_sidecar_
 	VectorCopy( cmd->viewangles, input.viewangles );
 	input.frametime = (float)cmd->msec * ( 1.0f / 1000.0f );
 	if( !vr_game_client.BuildUsercmdSidecar( &input, &pose ) ||
-		pose.version != VR_USERCMD_SIDECAR_VERSION || !( pose.flags & VR_USERCMD_SIDECAR_POSE_VALID ))
+		pose.version < VR_USERCMD_SIDECAR_VERSION_MIN || pose.version > VR_USERCMD_SIDECAR_VERSION ||
+		!( pose.flags & VR_USERCMD_SIDECAR_POSE_VALID ))
 		return false;
 
-	/* Transport owns ladder selection. The game DLL owns only final pose policy. */
+	/* Transport owns ladder selection. The game DLL owns only final pose policy (a version 1 DLL fills
+	 * the version 1 part of the record; the rest stays zero). */
 	VR_UsercmdSidecarApplyPose( sample, &pose );
 	return true;
 }

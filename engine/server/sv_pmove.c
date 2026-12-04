@@ -27,6 +27,7 @@ static void *sv_vr_sidecar_module;
 static vr_usercmd_sidecar_begin_pm_t sv_vr_sidecar_begin_pm;
 static vr_usercmd_sidecar_end_pm_t sv_vr_sidecar_end_pm;
 static vr_usercmd_sidecar_update_pose_t sv_vr_sidecar_update_pose;
+static uint8_t sv_vr_sidecar_version; /* what the game DLL's callbacks expect, 0 = unsupported */
 static qboolean sv_vr_sidecar_ready;
 static qboolean sv_vr_sidecar_pose_delivered;
 
@@ -36,6 +37,7 @@ static void SV_InvalidateVRUsercmdSidecarExports( void )
 	sv_vr_sidecar_begin_pm = NULL;
 	sv_vr_sidecar_end_pm = NULL;
 	sv_vr_sidecar_update_pose = NULL;
+	sv_vr_sidecar_version = 0;
 	sv_vr_sidecar_ready = false;
 	sv_vr_sidecar_pose_delivered = false;
 }
@@ -51,10 +53,17 @@ static void SV_ResolveVRUsercmdSidecarExports( void )
 		sv_vr_sidecar_begin_pm = (vr_usercmd_sidecar_begin_pm_t)COM_GetProcAddress( sv_vr_sidecar_module, VR_USERCMD_SIDECAR_BEGIN_PM_EXPORT );
 		sv_vr_sidecar_end_pm = (vr_usercmd_sidecar_end_pm_t)COM_GetProcAddress( sv_vr_sidecar_module, VR_USERCMD_SIDECAR_END_PM_EXPORT );
 		sv_vr_sidecar_update_pose = (vr_usercmd_sidecar_update_pose_t)COM_GetProcAddress( sv_vr_sidecar_module, VR_USERCMD_SIDECAR_UPDATE_POSE_EXPORT );
+		sv_vr_sidecar_version = VR_UsercmdSidecarConsumerVersion(
+			(vr_usercmd_sidecar_version_t)COM_GetProcAddress( sv_vr_sidecar_module, VR_USERCMD_SIDECAR_VERSION_EXPORT ));
 		sv_vr_sidecar_ready = sv_vr_sidecar_begin_pm && sv_vr_sidecar_end_pm && sv_vr_sidecar_update_pose;
 
-		if( sv_vr_sidecar_ready )
-			Con_Reportf( "SV: vr_usercmd_sidecar_consumer_ready\n" );
+		if( sv_vr_sidecar_ready && !sv_vr_sidecar_version )
+		{
+			sv_vr_sidecar_ready = false;
+			Con_Printf( S_WARN "SV: disabled NET_EXT_VR_USERCMD; game DLL wants a newer VR usercmd sidecar than this engine has\n" );
+		}
+		else if( sv_vr_sidecar_ready )
+			Con_Reportf( "SV: vr_usercmd_sidecar_consumer_ready (v%u)\n", sv_vr_sidecar_version );
 		else if( sv_vr_sidecar_begin_pm || sv_vr_sidecar_end_pm || sv_vr_sidecar_update_pose )
 			Con_Printf( S_WARN "SV: disabled NET_EXT_VR_USERCMD; game DLL must export all VR usercmd sidecar callbacks\n" );
 	}
@@ -929,6 +938,7 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, const vr_usercmd_sidecar_t *vr
 	double	frametime;
 	usercmd_t cmd;
 	qboolean vr_sidecar_active = false;
+	vr_usercmd_sidecar_t consumer_sidecar;
 
 	// if the player got kicked, do not process commands
 	if( cl->state <= cs_zombie )
@@ -992,10 +1002,11 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, const vr_usercmd_sidecar_t *vr
 
 	svgame.globals->time = cl->timebase;
 	SV_ResolveVRUsercmdSidecarExports();
-	if( vr_sidecar && sv_vr_sidecar_update_pose && vr_sidecar->version == VR_USERCMD_SIDECAR_VERSION &&
-		( vr_sidecar->flags & VR_USERCMD_SIDECAR_POSE_VALID ))
+	if( vr_sidecar && sv_vr_sidecar_update_pose &&
+		VR_UsercmdSidecarForConsumer( &consumer_sidecar, vr_sidecar, sv_vr_sidecar_version ) &&
+		( consumer_sidecar.flags & VR_USERCMD_SIDECAR_POSE_VALID ))
 	{
-		sv_vr_sidecar_update_pose( clent, vr_sidecar );
+		sv_vr_sidecar_update_pose( clent, &consumer_sidecar );
 		if( !sv_vr_sidecar_pose_delivered )
 		{
 			Con_Reportf( "SV: vr_usercmd_sidecar_pose_delivered\n" );
@@ -1013,13 +1024,13 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, const vr_usercmd_sidecar_t *vr
 	SV_SetupPMove( svgame.pmove, cl, ucmd, cl->physinfo );
 
 	// motor! The optional sidecar is scoped strictly to this PM dispatch.
-	if( vr_sidecar &&
-		vr_sidecar->version == VR_USERCMD_SIDECAR_VERSION && sv_vr_sidecar_begin_pm && sv_vr_sidecar_end_pm )
+	if( vr_sidecar && sv_vr_sidecar_begin_pm && sv_vr_sidecar_end_pm &&
+		VR_UsercmdSidecarForConsumer( &consumer_sidecar, vr_sidecar, sv_vr_sidecar_version ))
 	{
 		/* LADDER_VALID is the negotiated wire policy for prediction and authority. */
-		if( vr_sidecar->flags & ( VR_USERCMD_SIDECAR_LADDER_VALID | VR_USERCMD_SIDECAR_GAME_FLAGS ))
+		if( consumer_sidecar.flags & ( VR_USERCMD_SIDECAR_LADDER_VALID | VR_USERCMD_SIDECAR_GAME_FLAGS ))
 		{
-			sv_vr_sidecar_begin_pm( vr_sidecar );
+			sv_vr_sidecar_begin_pm( &consumer_sidecar );
 			vr_sidecar_active = true;
 		}
 	}

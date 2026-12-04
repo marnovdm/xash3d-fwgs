@@ -24,6 +24,7 @@ GNU General Public License for more details.
 static void *cl_vr_sidecar_module;
 static vr_usercmd_sidecar_begin_pm_t cl_vr_sidecar_begin_pm;
 static vr_usercmd_sidecar_end_pm_t cl_vr_sidecar_end_pm;
+static uint8_t cl_vr_sidecar_version; /* what the client DLL's callbacks expect, 0 = unsupported */
 
 static void CL_ResolveVRUsercmdSidecarExports( void )
 {
@@ -32,10 +33,15 @@ static void CL_ResolveVRUsercmdSidecarExports( void )
 	cl_vr_sidecar_module = clgame.hInstance;
 	cl_vr_sidecar_begin_pm = NULL;
 	cl_vr_sidecar_end_pm = NULL;
+	cl_vr_sidecar_version = 0;
 	if( cl_vr_sidecar_module )
 	{
 		cl_vr_sidecar_begin_pm = (vr_usercmd_sidecar_begin_pm_t)COM_GetProcAddress( cl_vr_sidecar_module, VR_USERCMD_SIDECAR_BEGIN_PM_EXPORT );
 		cl_vr_sidecar_end_pm = (vr_usercmd_sidecar_end_pm_t)COM_GetProcAddress( cl_vr_sidecar_module, VR_USERCMD_SIDECAR_END_PM_EXPORT );
+		cl_vr_sidecar_version = VR_UsercmdSidecarConsumerVersion(
+			(vr_usercmd_sidecar_version_t)COM_GetProcAddress( cl_vr_sidecar_module, VR_USERCMD_SIDECAR_VERSION_EXPORT ));
+		if( !cl_vr_sidecar_version && cl_vr_sidecar_begin_pm )
+			Con_Printf( S_WARN "client DLL wants a newer VR usercmd sidecar than this engine has\n" );
 	}
 }
 
@@ -929,6 +935,7 @@ static void CL_RunUsercmd( local_state_t *from, local_state_t *to, usercmd_t *u,
 {
 	usercmd_t		cmd;
 	qboolean	vr_sidecar_active = false;
+	vr_usercmd_sidecar_t	consumer_sidecar;
 
 	if( u->msec > 50 )
 	{
@@ -956,12 +963,13 @@ static void CL_RunUsercmd( local_state_t *from, local_state_t *to, usercmd_t *u,
 		// motor! The optional sidecar is scoped strictly to this PM dispatch.
 		CL_ResolveVRUsercmdSidecarExports();
 		if( cls.net_protocol == PROTO_CURRENT && FBitSet( cls.extensions, NET_EXT_VR_USERCMD ) && vr_sidecar &&
-			vr_sidecar->version == VR_USERCMD_SIDECAR_VERSION && cl_vr_sidecar_begin_pm && cl_vr_sidecar_end_pm )
+			cl_vr_sidecar_begin_pm && cl_vr_sidecar_end_pm &&
+			VR_UsercmdSidecarForConsumer( &consumer_sidecar, vr_sidecar, cl_vr_sidecar_version ))
 		{
 			/* LADDER_VALID is the negotiated wire policy for prediction and authority. */
-			if( vr_sidecar->flags & ( VR_USERCMD_SIDECAR_LADDER_VALID | VR_USERCMD_SIDECAR_GAME_FLAGS ))
+			if( consumer_sidecar.flags & ( VR_USERCMD_SIDECAR_LADDER_VALID | VR_USERCMD_SIDECAR_GAME_FLAGS ))
 			{
-				cl_vr_sidecar_begin_pm( vr_sidecar );
+				cl_vr_sidecar_begin_pm( &consumer_sidecar );
 				vr_sidecar_active = true;
 			}
 		}
